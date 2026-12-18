@@ -1,25 +1,24 @@
 #!/bin/sh
 # ============================================================================
-#  nv — bot Telegram privé de téléchargement d'anime
-#  Script d'installation en une ligne (modèle scripts/install.sh de Nebula)
+#  NV — Bot Telegram privé de téléchargement d'anime (standalone)
+#  Script d'installation en une ligne
 #
 #  Usage (depuis n'importe quel VPS/conteneur Debian/Ubuntu) :
-#    curl -fsSL "https://raw.githubusercontent.com/JCVERSA/nebula-p/main/scripts/install-nv.sh" | sh
+#    curl -fsSL "https://raw.githubusercontent.com/JCVERSA/NV/main/scripts/install-nv.sh" | sh
 #
 #  Ou en interactif (recommandé — permet de configurer nv/.env à la fin) :
-#    sh -c "$(curl -fsSL https://raw.githubusercontent.com/JCVERSA/nebula-p/main/scripts/install-nv.sh)"
+#    sh -c "$(curl -fsSL https://raw.githubusercontent.com/JCVERSA/NV/main/scripts/install-nv.sh)"
 #
 #  Idempotent : le relancer met à jour l'installation.
-#  nv vit dans le MÊME dépôt que Nebula (dossier nv/, projet séparé) :
-#    - si Nebula est déjà installé → les dépendances sont PARTAGÉES,
-#      zéro npm install, juste le build esbuild (~1 s) ;
-#    - sinon → installation complète du dépôt (install plafonnée en RAM).
+#  NV est un projet standalone (dépôt dédié) :
+#    - npm install + build esbuild (~10-15s sur petit VPS)
+#    - zéro dépendance partagée
 #
 #  À la fin, la commande `nv` est disponible partout (voir: nv help).
 # ============================================================================
 set -eu
 
-REPO_URL="https://github.com/JCVERSA/nebula-p"
+REPO_URL="https://github.com/JCVERSA/NV"
 BRANCH="main"
 
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
@@ -31,7 +30,7 @@ while [ $# -gt 0 ]; do
            NV_INSTALL_DIR="$2"; shift 2 ;;
     --skip-build) NV_SKIP_BUILD=1; shift ;;
     --help|-h)
-      sed -n '2,16p' "$0" 2>/dev/null || echo "See https://github.com/JCVERSA/nebula-p"
+      sed -n '2,16p' "$0" 2>/dev/null || echo "See https://github.com/JCVERSA/NV"
       exit 0 ;;
     *) printf 'Unknown option: %s (try --help)\n' "$1" >&2; exit 1 ;;
   esac
@@ -74,10 +73,10 @@ case "$(uname -m)" in
 esac
 
 if [ "$(id -u)" -eq 0 ]; then
-  INSTALL_DIR="${NV_INSTALL_DIR:-/root/p}"
+  INSTALL_DIR="${NV_INSTALL_DIR:-/root/NV}"
   BIN_DIR="/usr/local/bin"
 else
-  INSTALL_DIR="${NV_INSTALL_DIR:-$HOME/nebula}"
+  INSTALL_DIR="${NV_INSTALL_DIR:-$HOME/NV}"
   BIN_DIR="$HOME/.local/bin"
   warn "Mode non-root: installation dans ${INSTALL_DIR} et ${BIN_DIR}."
 fi
@@ -189,14 +188,14 @@ else
   git -C "$INSTALL_DIR" config pull.ff only
   ok "Dépôt cloné ($(git -C "$INSTALL_DIR" log -1 --format='%h'))."
 fi
-[ -f "$INSTALL_DIR/nv/nv.sh" ] || fail "Le dépôt ne contient pas nv/ (branche $BRANCH à jour ?)."
+[ -f "$INSTALL_DIR/nv.sh" ] || fail "Le dépôt ne contient pas nv.sh (branche $BRANCH à jour ?)."
 
 # ---------------------------------------------------------------------------
 step "6/7 · Commande 'nv' + dépendances + build"
 # ---------------------------------------------------------------------------
 mkdir -p "$BIN_DIR"
-ln -sf "$INSTALL_DIR/nv/nv.sh" "$BIN_DIR/nv"
-chmod +x "$INSTALL_DIR/nv/nv.sh"
+ln -sf "$INSTALL_DIR/nv.sh" "$BIN_DIR/nv"
+chmod +x "$INSTALL_DIR/nv.sh"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *)
@@ -213,31 +212,25 @@ ok "Commande \`nv\` installée → $BIN_DIR/nv"
 if [ "${NV_SKIP_BUILD:-0}" = "1" ]; then
   warn "NV_SKIP_BUILD=1 — dépendances + build sautés (mode test)."
 else
-  # Dépendances PARTAGÉES avec Nebula : si node_modules est déjà là
-  # (déploiement existant), RIEN à installer — la promesse « lightweight ».
-  if [ -d "$INSTALL_DIR/node_modules/axios" ] && [ -d "$INSTALL_DIR/node_modules/esbuild" ]; then
-    ok "Dépendances déjà présentes — zéro installation (partagées avec le déploiement)."
-  else
-    # Install plafonnée en RAM (jamais de npm ci brut — leçon OOM 9.22b :
-    # conteneurs ~1 Go). Heap plafonnée + téléchargements sérialisés.
-    NV_NPM_MEMORY_MB="${NV_NPM_MEMORY_MB:-384}"
-    printf '    npm install (heap plafonnée à %s Mo — conteneur basse RAM)…\n' "$NV_NPM_MEMORY_MB"
-    ( cd "$INSTALL_DIR" && NODE_OPTIONS="--max-old-space-size=$NV_NPM_MEMORY_MB" \
-        npm install --no-audit --no-fund --prefer-offline --no-progress --maxsockets 3 2>&1 \
-        | tail -n 5 | sed 's/^/    /' ) || fail "npm install a échoué."
-  fi
-  "$INSTALL_DIR/nv/nv.sh" setup || fail "Échec du build nv (voir ci-dessus)."
+  # Install plafonnée en RAM (jamais de npm ci brut — leçon OOM :
+  # conteneurs ~1 Go). Heap plafonnée + téléchargements sérialisés.
+  NV_NPM_MEMORY_MB="${NV_NPM_MEMORY_MB:-384}"
+  printf '    npm install (heap plafonnée à %s Mo — conteneur basse RAM)…\n' "$NV_NPM_MEMORY_MB"
+  ( cd "$INSTALL_DIR" && NODE_OPTIONS="--max-old-space-size=$NV_NPM_MEMORY_MB" \
+      npm install --no-audit --no-fund --prefer-offline --no-progress --maxsockets 3 2>&1 \
+      | tail -n 5 | sed 's/^/    /' ) || fail "npm install a échoué."
+  "$INSTALL_DIR/nv.sh" setup || fail "Échec du build nv (voir ci-dessus)."
 fi
 
 # ---------------------------------------------------------------------------
 step "7/7 · Configuration nv/.env (assistant interactif)"
 # ---------------------------------------------------------------------------
-if [ ! -f "$INSTALL_DIR/nv/.env" ]; then
-  touch "$INSTALL_DIR/nv/.env"
-  chmod 600 "$INSTALL_DIR/nv/.env" 2>/dev/null || true
+if [ ! -f "$INSTALL_DIR/.env" ]; then
+  touch "$INSTALL_DIR/.env"
+  chmod 600 "$INSTALL_DIR/.env" 2>/dev/null || true
   ok "nv/.env créé (permissions 600)."
   if ask_yes_no "Configurer nv maintenant (jeton Telegram + ton id) ?"; then
-    "$INSTALL_DIR/nv/nv.sh" env || warn "Assistant interrompu — relance: nv env"
+    "$INSTALL_DIR/nv.sh" env || warn "Assistant interrompu — relance: nv env"
   else
     printf '    Plus tard : \033[1mnv env\033[0m (ou: nv env set NV_TELEGRAM_TOKEN <jeton>)\n'
   fi
@@ -247,14 +240,14 @@ fi
 
 printf '\n'
 printf '\033[1;36m=====================================================\033[0m\n'
-printf '\033[1m  nv installé avec succès 🎉\033[0m\n'
+printf '\033[1m  NV installé avec succès 🎉\033[0m\n'
 printf '\033[1;36m=====================================================\033[0m\n'
-printf '  Dossier      : %s\n' "$INSTALL_DIR/nv"
+printf '  Dossier      : %s\n' "$INSTALL_DIR"
 printf '  Version      : %s (%s)\n' "$(git -C "$INSTALL_DIR" log -1 --format='%h')" "$BRANCH"
 printf '  Commande     : nv  (essaye: nv help)\n'
 printf '\n'
 if ask_yes_no "Démarrer nv maintenant ?"; then
-  "$INSTALL_DIR/nv/nv.sh" start || warn "Démarrage échoué — voir: nv logs"
+  "$INSTALL_DIR/nv.sh" start || warn "Démarrage échoué — voir: nv logs"
 else
   printf '    Démarrage : \033[1mnv start\033[0m\n'
 fi

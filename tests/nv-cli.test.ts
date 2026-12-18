@@ -124,11 +124,12 @@ describe("nv — env CLI (fonctionnel, NV_HOME isolé)", () => {
     fs.mkdirSync(binDir, { recursive: true });
     const link = path.join(binDir, "nv");
     try { fs.rmSync(link); } catch { /* lien absent */ }
-    fs.symlinkSync(path.join(repo, "nv", "nv.sh"), link);
-    // Sans NV_HOME, LOG_FILE = <vrai dépôt>/nv/data/nv.log — pas le dossier du lien.
+    // nv.sh est à la racine du dépôt (repo), PAS dans repo/nv/
+    fs.symlinkSync(path.join(repo, "nv.sh"), link);
+    // Sans NV_HOME, LOG_FILE = <vrai dépôt>/data/nv.log — repo EST le dossier nv.
     const res = sh(`bash ${link} logs`);
     expect(res.status).not.toBe(0);
-    expect(res.stderr).toContain(path.join(repo, "nv", "data", "nv.log"));
+    expect(res.stderr).toContain(path.join(repo, "data", "nv.log"));
     expect(res.stderr).not.toContain(".test-tmp");
   });
 
@@ -153,7 +154,7 @@ describe("nv — installateur (pins anti-régression, modèle install.sh)", () =
 
   it("curl-able : l'URL raw.githubusercontent figure en tête (usage documenté)", () => {
     const head = src().split("\n").slice(0, 20).join("\n");
-    expect(head).toContain("https://raw.githubusercontent.com/JCVERSA/nebula-p/main/scripts/install-nv.sh");
+    expect(head).toContain("https://raw.githubusercontent.com/JCVERSA/NV/main/scripts/install-nv.sh");
   });
 
   it("installe la commande `nv` (ln -sf vers nv.sh) + PATH", () => {
@@ -173,12 +174,14 @@ describe("nv — installateur (pins anti-régression, modèle install.sh)", () =
   });
 
   it("déploiement Nebula existant → ZÉRO installation (dépendances partagées)", () => {
-    expect(src()).toContain("Dépendances déjà présentes — zéro installation");
+    // La logique de détection des dépendances partagées est dans nv.sh setup, pas dans l'installateur
+    const nvSh = fs.readFileSync(path.join(repo, "nv.sh"), "utf-8");
+    expect(nvSh).toContain("dépendances déjà présentes (partagées avec le déploiement) — zéro installation");
   });
 
   it("configuration : nv/.env créé en 600 + assistant `nv env` proposé", () => {
     const s = src();
-    expect(s).toContain('touch "$INSTALL_DIR/nv/.env"');
+    expect(s).toContain('touch "$INSTALL_DIR/.env"');
     expect(s).toContain("chmod 600");
     expect(s).toContain('"$INSTALL_DIR/nv.sh" env');
   });

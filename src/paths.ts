@@ -28,12 +28,12 @@ export function moduleDir(): string {
 export function repoRoot(): string {
   const dir = moduleDir();
   if (dir.endsWith(path.join("dist"))) return path.resolve(dir, "..");
-  if (dir.endsWith(path.join("nv", "src"))) return path.resolve(dir, "..", "..");
+  if (dir.endsWith(path.join("nv", "src"))) return path.resolve(dir, "..");
   return process.cwd(); // layout inconnu → ancien comportement
 }
 
 export function nvHome(): string {
-  return process.env.NV_HOME || path.join(repoRoot(), "nv");
+  return process.env.NV_HOME || repoRoot();
 }
 
 export function nvEnvFile(): string {
@@ -51,10 +51,10 @@ export function nvDownloadsDir(): string {
 /**
  * Dashboard = ACTIF du dépôt (committé), pas une donnée runtime : toujours
  * résolu depuis le répertoire de travail, indépendamment de NV_HOME (qui
- n'isole que .env et data/ — terrain du smoke test : page 500).
+ * n'isole que .env et data/ — terrain du smoke test : page 500).
  */
 export function nvDashboardDir(): string {
-  return process.env.NV_DASHBOARD_DIR || path.join(repoRoot(), "nv", "dashboard");
+  return process.env.NV_DASHBOARD_DIR || path.join(repoRoot(), "dashboard");
 }
 
 export function ensureNvDirs(): void {
