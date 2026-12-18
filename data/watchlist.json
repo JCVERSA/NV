@@ -1,0 +1,14 @@
+[
+  {
+    "chatId": 1,
+    "key": "k",
+    "title": "T",
+    "url": "u",
+    "lang": "VF",
+    "seasonName": "Saison 1",
+    "seasonUrl": "https://x/saison1/vf/",
+    "notify": true,
+    "addedAt": 0,
+    "lastTotal": 13
+  }
+]
