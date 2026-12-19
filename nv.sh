@@ -19,8 +19,18 @@ while [ -L "${NV_SRC}" ]; do
   NV_SRC="$(readlink "${NV_SRC}")"
   case "${NV_SRC}" in /*) ;; *) NV_SRC="${NV_DIR}/${NV_SRC}" ;; esac
 done
-APP_DIR="$(cd "$(dirname "${NV_SRC}")/.." && pwd)"  # racine du déploiement
-NV_ROOT="${NV_HOME:-${APP_DIR}/nv}"               # .env + data (testable via NV_HOME)
+NV_SCRIPT_DIR="$(cd "$(dirname "${NV_SRC}")" && pwd)"
+
+# Détecter la racine du projet (contenant package.json) :
+# - si package.json dans le dossier du script → c'est la racine (structure standalone NV)
+# - sinon, chercher dans le parent (structure nebula-p avec nv/ en sous-dossier)
+if [ -f "${NV_SCRIPT_DIR}/package.json" ]; then
+  APP_DIR="${NV_SCRIPT_DIR}"
+  NV_ROOT="${NV_HOME:-${APP_DIR}}"                # .env + data à la racine du projet
+else
+  APP_DIR="$(cd "${NV_SCRIPT_DIR}/.." && pwd)"
+  NV_ROOT="${NV_HOME:-${APP_DIR}/nv}"             # .env + data dans sous-dossier nv/
+fi
 ENV_FILE="${NV_ROOT}/.env"
 PID_FILE="${NV_ROOT}/data/nv.pid"
 LOG_FILE="${NV_ROOT}/data/nv.log"
@@ -170,11 +180,11 @@ build_nv() { # esbuild des 3 entrées nv (~1 s — Nebula intact)
   [ -x "${APP_DIR}/node_modules/.bin/esbuild" ] \
     || die "esbuild introuvable — lance : nv setup (ou npm install plafonné)"
   ( cd "$APP_DIR" \
-    && ./node_modules/.bin/esbuild nv/src/supervisor.ts --bundle --platform=node \
+    && ./node_modules/.bin/esbuild src/supervisor.ts --bundle --platform=node \
          --format=cjs --packages=external --sourcemap --outfile=dist/nv.cjs \
-    && ./node_modules/.bin/esbuild nv/src/bot.ts --bundle --platform=node \
+    && ./node_modules/.bin/esbuild src/bot.ts --bundle --platform=node \
          --format=cjs --packages=external --sourcemap --outfile=dist/nv-bot.cjs \
-    && ./node_modules/.bin/esbuild nv/src/emoji-deploy-cli.ts --bundle --platform=node \
+    && ./node_modules/.bin/esbuild src/emoji-deploy-cli.ts --bundle --platform=node \
          --format=cjs --packages=external --sourcemap --outfile=dist/nv-emoji.cjs ) \
     || die "build nv échoué"
   ok "build nv produit (dist/nv.cjs + dist/nv-bot.cjs + dist/nv-emoji.cjs)"
@@ -420,6 +430,10 @@ ${C_BOLD}nv${C_RESET} — bot Telegram d'anime multi-utilisateurs (projet sépar
   ${C_CYAN}nv emoji check${C_RESET}        Emojis custom : vérif collection + éligibilité
   ${C_CYAN}nv emoji deploy${C_RESET}       Crée le set Telegram + relève les ids
   ${C_CYAN}nv emoji ids${C_RESET}          Relit le set → ligne NV_CUSTOM_EMOJIS
+  ${C_CYAN}nv doctor${C_RESET}             Vérification santé (dépendances, config, ports)
+  ${C_CYAN}nv clean${C_RESET}              Nettoyage (logs, cache, builds)
+  ${C_CYAN}nv version${C_RESET}            Version du code + build
+  ${C_CYAN}nv watchdog${C_RESET}           Auto-redémarrage si crash (pour cron/systemd)
 
 Dashboard : http://<host>:$(nv_port) — jeton NV_TOKEN de nv/.env
 Rôles     : NV_OWNER_ID (propriétaire) · NV_AUTHORIZED_USERS (sous-admins) ·
@@ -435,7 +449,139 @@ cmd_emoji() {
   ( cd "$APP_DIR" && exec node dist/nv-emoji.cjs "$@" )
 }
 
+# ─── doctor : vérification santé (modèle nebula doctor) ─────────────────────
+cmd_doctor() {
+  hdr "🩺  nv doctor — vérification santé"
+  local issues=0
+
+  # 1. Node.js
+  if command -v node >/dev/null 2>&1; then
+    local v; v="$(node -v)"
+    local maj; maj="$(echo "$v" | sed 's/^v//' | cut -d. -f1)"
+    if [ "$maj" -ge 22 ]; then
+      ok "Node.js $v (≥ 22)"
+    else
+      ko "Node.js $v < 22 (requis ≥ 22)"; issues=$((issues+1))
+    fi
+  else
+    ko "Node.js absent"; issues=$((issues+1))
+  fi
+
+  # 2. npm
+  command -v npm >/dev/null 2>&1 && ok "npm $(npm -v)" || { ko "npm absent"; issues=$((issues+1)); }
+
+  # 3. ffmpeg
+  command -v ffmpeg >/dev/null 2>&1 && ok "ffmpeg $(ffmpeg -version 2>/dev/null | head -1 | awk '{print $3}')" || { ko "ffmpeg absent (requis pour remux)"; issues=$((issues+1)); }
+
+  # 4. esbuild
+  [ -x "${APP_DIR}/node_modules/.bin/esbuild" ] && ok "esbuild présent" || { ko "esbuild absent (nv setup)"; issues=$((issues+1)); }
+
+  # 5. Dépendances partagées
+  [ -d "${APP_DIR}/node_modules/axios" ] && ok "axios (partagé)" || { ko "axios absent (nv setup)"; issues=$((issues+1)); }
+  [ -d "${APP_DIR}/node_modules/cheerio" ] && ok "cheerio (partagé)" || { ko "cheerio absent (nv setup)"; issues=$((issues+1)); }
+
+  # 6. Build artifacts
+  [ -f "$DIST_SUP" ] && ok "dist/nv.cjs" || { ko "dist/nv.cjs manquant (nv setup)"; issues=$((issues+1)); }
+  [ -f "$DIST_BOT" ] && ok "dist/nv-bot.cjs" || { ko "dist/nv-bot.cjs manquant (nv setup)"; issues=$((issues+1)); }
+  [ -f "${APP_DIR}/dist/nv-emoji.cjs" ] && ok "dist/nv-emoji.cjs" || { ko "dist/nv-emoji.cjs manquant (nv setup)"; issues=$((issues+1)); }
+
+  # 7. Config .env
+  [ -f "$ENV_FILE" ] && ok "nv/.env présent (chmod $(stat -c '%a' "$ENV_FILE" 2>/dev/null || echo "?"))" || { ko "nv/.env manquant (nv env)"; issues=$((issues+1)); }
+  [ -n "$(env_value NV_TELEGRAM_TOKEN)" ] && ok "NV_TELEGRAM_TOKEN réglé" || { ko "NV_TELEGRAM_TOKEN manquant"; issues=$((issues+1)); }
+  [ -n "$(env_value NV_OWNER_ID)" ] && ok "NV_OWNER_ID réglé" || { ko "NV_OWNER_ID manquant"; issues=$((issues+1)); }
+  [ -n "$(env_value NV_TOKEN)" ] && ok "NV_TOKEN (dashboard) réglé" || { ko "NV_TOKEN manquant"; issues=$((issues+1)); }
+
+  # 8. Ports
+  local port; port="$(nv_port)"
+  if ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
+    ok "Port $port (dashboard) en écoute"
+  else
+    warn "Port $port non en écoute (nv arrêté ?)"
+  fi
+
+  # 9. Processus
+  if pid="$(supervisor_pid)"; then
+    ok "Superviseur actif (PID $pid)"
+  else
+    warn "Superviseur arrêté"
+  fi
+
+  # 10. Espace disque
+  local avail; avail="$(df -k "$NV_ROOT" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  if [ -n "$avail" ] && [ "$avail" -lt 1048576 ]; then
+    warn "Espace disque faible: $((avail/1024))MB (< 1GB)"
+  else
+    ok "Espace disque OK: $((avail/1024))MB disponibles"
+  fi
+
+  echo
+  if [ "$issues" -eq 0 ]; then
+    ok "Aucun problème détecté ✓"
+  else
+    ko "$issues problème(s) détecté(s) — corrige avec: nv setup / nv env / nv start"
+  fi
+  return "$issues"
+}
+
+# ─── clean : nettoyage (modèle nebula clean) ────────────────────────────────
+cmd_clean() {
+  local what="${1:-all}"
+  hdr "🧹  nv clean — $what"
+  case "$what" in
+    logs)
+      [ -f "$LOG_FILE" ] && { > "$LOG_FILE"; ok "Logs nettoyés ($LOG_FILE)"; } || info "Pas de log à nettoyer"
+      ;;
+    cache)
+      rm -rf "${NV_ROOT}/data/tmp" 2>/dev/null && ok "Cache temporaire nettoyé" || info "Pas de cache à nettoyer"
+      ;;
+    build)
+      rm -f "${APP_DIR}/dist/nv.cjs" "${APP_DIR}/dist/nv-bot.cjs" "${APP_DIR}/dist/nv-emoji.cjs" "${APP_DIR}/dist/.nebula-panel-hash" 2>/dev/null
+      ok "Artefacts de build supprimés"
+      ;;
+    node_modules)
+      warn "Suppression node_modules — faudra refaire nv setup"
+      rm -rf "${APP_DIR}/node_modules"
+      ok "node_modules supprimé"
+      ;;
+    all)
+      cmd_clean logs
+      cmd_clean cache
+      cmd_clean build
+      ok "Nettoyage complet (node_modules conservé — utilise: nv clean node_modules)"
+      ;;
+    *)
+      die "Usage: nv clean [logs|cache|build|node_modules|all]"
+      ;;
+  esac
+}
+
+# ─── version : version du code + build ──────────────────────────────────────
+cmd_version() {
+  hdr "📋  Version nv"
+  local commit; commit="$(git -C "$APP_DIR" log -1 --format='%h %s (%ci)' 2>/dev/null || echo "inconnu")"
+  printf "  Commit : %s\n" "$commit"
+  printf "  Branche: %s\n" "$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")"
+  [ -f "$DIST_SUP" ] && printf "  Build  : dist/nv.cjs (%s)\n" "$(date -r "$DIST_SUP" '+%F %T' 2>/dev/null || echo "?")" || printf "  Build  : absent\n"
+  [ -f "$DIST_BOT" ] && printf "         dist/nv-bot.cjs (%s)\n" "$(date -r "$DIST_BOT" '+%F %T' 2>/dev/null || echo "?")" || true
+  printf "  Node   : %s\n" "$(node -v 2>/dev/null || echo "?")"
+  printf "  npm    : %s\n" "$(npm -v 2>/dev/null || echo "?")"
+}
+
+# ─── watchdog : auto-redémarrage (pour cron/systemd) ────────────────────────
+cmd_watchdog() {
+  # Utilisé par cron : * * * * * /usr/local/bin/nv watchdog
+  # Relance le superviseur s'il est mort, silencieusement.
+  pid="$(supervisor_pid 2>/dev/null || true)"
+  if [ -z "$pid" ]; then
+    cmd_start >/dev/null 2>&1
+  fi
+}
+
 case "${1:-help}" in
+  doctor)   shift || true; cmd_doctor "$@" ;;
+  clean)    shift || true; cmd_clean "$@" ;;
+  version)  shift || true; cmd_version "$@" ;;
+  watchdog) shift || true; cmd_watchdog "$@" ;;
   emoji)   shift || true; cmd_emoji "$@" ;;
   start)   shift || true; cmd_start "$@" ;;
   stop)    shift || true; cmd_stop "$@" ;;
