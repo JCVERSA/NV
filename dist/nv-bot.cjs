@@ -2880,6 +2880,11 @@ function createJsonStore(name, options = {}) {
   function isExpired(entry) {
     return ttlMs !== void 0 && Date.now() > entry.expiresAt;
   }
+  function stripMeta(obj) {
+    if (!obj || typeof obj !== "object") return obj;
+    const { _meta, ...rest } = obj;
+    return rest;
+  }
   async function readFromDisk(key) {
     const fp = filePath(key);
     try {
@@ -2890,7 +2895,7 @@ function createJsonStore(name, options = {}) {
         });
         return null;
       }
-      return parsed;
+      return stripMeta(parsed);
     } catch (e) {
       if (e.code === "ENOENT") return null;
       throw e;
@@ -3695,6 +3700,10 @@ async function completeBatchJob(jobId, zipInfo) {
 async function getAllBatchJobs() {
   const entries = await jobStore.entries();
   return entries.map(([, job]) => job).sort((a, b) => b.createdAt - a.createdAt);
+}
+async function getBatchJob(id) {
+  const job = await jobStore.get(id);
+  return job ?? null;
 }
 async function pruneOldJobs() {
   const entries = await jobStore.entries();
@@ -6863,11 +6872,11 @@ function moduleDir() {
 function repoRoot() {
   const dir = moduleDir();
   if (dir.endsWith(import_path.default.join("dist"))) return import_path.default.resolve(dir, "..");
-  if (dir.endsWith(import_path.default.join("nv", "src"))) return import_path.default.resolve(dir, "..", "..");
+  if (dir.endsWith(import_path.default.join("nv", "src"))) return import_path.default.resolve(dir, "..");
   return process.cwd();
 }
 function nvHome() {
-  return process.env.NV_HOME || import_path.default.join(repoRoot(), "nv");
+  return process.env.NV_HOME || repoRoot();
 }
 function nvEnvFile() {
   return import_path.default.join(nvHome(), ".env");
@@ -8407,9 +8416,6 @@ init_pipeline();
 
 // src/delivery.ts
 init_batchDownloadManager();
-init_diskClaims();
-init_tempDownloadManager();
-init_pipeline();
 
 // src/EpisodePipeline.ts
 var import_fs18 = __toESM(require("fs"), 1);
@@ -8702,7 +8708,7 @@ var EpisodePipeline = class {
             return true;
           }
         } else {
-          onLog(`${resolution}: no exact label on mirrors (approx ${canonical.label} reserved) \u2014 trying 480P`);
+          onLog(`${resolution}: no exact label on mirrors (approx ${canonical.label} available) \u2014 will try in fallback chain`);
         }
       }
     } catch (e) {
@@ -8729,6 +8735,27 @@ var EpisodePipeline = class {
       }
     } catch (e) {
       onLog(`480P fallback: probe failed (${String(e).slice(0, 100)})`);
+    }
+    try {
+      const alt1080 = await resolveCanonicalQualityTrack(tier, "1080P", void 0, {
+        ...resolveOpts,
+        requireRealLabel: false
+        // Allow approximation for final fallback
+      });
+      if (alt1080?.url) {
+        const ok = await executeDirectOrFfmpegDownload(
+          { url: alt1080.url, headers: alt1080.headers ?? {} },
+          localPath,
+          DEFAULT_TIMEOUT_MS,
+          (pct) => onProgress(epNum, pct)
+        );
+        if (ok && import_fs18.default.existsSync(localPath) && import_fs18.default.statSync(localPath).size > MIN_FILE_SIZE) {
+          onLog(`720P unavailable \u2192 1080P approx served (chain 720\u2192480\u21921080) via ${alt1080.mirror}`);
+          return true;
+        }
+      }
+    } catch (e) {
+      onLog(`1080P approx fallback: probe failed (${String(e).slice(0, 100)})`);
     }
     return false;
   }
@@ -8783,6 +8810,9 @@ function createEpisodePipeline(params, jobId, deps) {
 }
 
 // src/delivery.ts
+init_diskClaims();
+init_tempDownloadManager();
+init_pipeline();
 var MAX_BATCH_TOTAL_MB2 = Math.max(1, Number(process.env.NEBULA_NOVABOX_MAX_BATCH_MB || 2048));
 function initNvDelivery(publicBaseUrl) {
   updateServerBaseUrl(normalizePublicBaseUrl(publicBaseUrl));
@@ -8854,6 +8884,11 @@ async function nvRecentJobs() {
     })),
     error: j.error
   }));
+}
+async function nvIsJobActive(jobId) {
+  if (!jobId) return false;
+  const job = await getBatchJob(jobId);
+  return job !== null && (job.status === "downloading" || job.status === "packaging");
 }
 function nvDiskGuard(jobId, episodeNumbers, perEpisodeMB) {
   const needMB = estimateBatchNeedMB(perEpisodeMB, episodeNumbers.length);
@@ -12207,9 +12242,7 @@ async function showPurgeConfirm(chatId, chat, fromId, messageId) {
   else await sendScreen(chatId, chat, text, rows);
 }
 async function jobIsActive(jobId) {
-  if (!jobId) return false;
-  const jobs = await nvRecentJobs();
-  return jobs.some((j) => j.id === jobId && (j.status === "downloading" || j.status === "packaging"));
+  return nvIsJobActive(jobId);
 }
 async function runPurge(chatId, chat, messageId, fromId) {
   const result = await nvPurgeOwnedBy(fromId);

@@ -58,11 +58,11 @@ function moduleDir() {
 function repoRoot() {
   const dir = moduleDir();
   if (dir.endsWith(import_path.default.join("dist"))) return import_path.default.resolve(dir, "..");
-  if (dir.endsWith(import_path.default.join("nv", "src"))) return import_path.default.resolve(dir, "..", "..");
+  if (dir.endsWith(import_path.default.join("nv", "src"))) return import_path.default.resolve(dir, "..");
   return process.cwd();
 }
 function nvHome() {
-  return process.env.NV_HOME || import_path.default.join(repoRoot(), "nv");
+  return process.env.NV_HOME || repoRoot();
 }
 function nvEnvFile() {
   return import_path.default.join(nvHome(), ".env");
@@ -74,7 +74,7 @@ function nvDownloadsDir() {
   return import_path.default.join(nvDataDir(), "downloads");
 }
 function nvDashboardDir() {
-  return process.env.NV_DASHBOARD_DIR || import_path.default.join(repoRoot(), "nv", "dashboard");
+  return process.env.NV_DASHBOARD_DIR || import_path.default.join(repoRoot(), "dashboard");
 }
 function ensureNvDirs() {
   import_fs.default.mkdirSync(nvDataDir(), { recursive: true });

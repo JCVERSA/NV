@@ -53,6 +53,12 @@ export function createJsonStore<T>(name: string, options: JsonStoreOptions<T> = 
     return ttlMs !== undefined && Date.now() > entry.expiresAt;
   }
 
+  function stripMeta(obj: any): T {
+    if (!obj || typeof obj !== "object") return obj;
+    const { _meta, ...rest } = obj;
+    return rest as T;
+  }
+
   async function readFromDisk(key: string): Promise<T | null> {
     const fp = filePath(key);
     try {
@@ -62,7 +68,7 @@ export function createJsonStore<T>(name: string, options: JsonStoreOptions<T> = 
         await fs.promises.unlink(fp).catch(() => {});
         return null;
       }
-      return parsed;
+      return stripMeta(parsed);
     } catch (e: any) {
       if (e.code === "ENOENT") return null;
       throw e;

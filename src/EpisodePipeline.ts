@@ -430,7 +430,7 @@ export class EpisodePipeline {
             return true;
           }
         } else {
-          onLog(`${resolution}: no exact label on mirrors (approx ${canonical.label} reserved) — trying 480P`);
+          onLog(`${resolution}: no exact label on mirrors (approx ${canonical.label} available) — will try in fallback chain`);
         }
       }
     } catch (e) {
@@ -467,8 +467,28 @@ export class EpisodePipeline {
       onLog(`480P fallback: probe failed (${String(e).slice(0, 100)})`);
     }
 
-    // 1080P approximation is handled by tryCanonicalTrack when requireRealLabel=false
-    // (it returns approxTrack which is tried in the main loop)
+    // Try 1080P approximation as last resort in the controlled chain
+    try {
+      const alt1080 = await resolveCanonicalQualityTrack(tier, "1080P", undefined, {
+        ...resolveOpts,
+        requireRealLabel: false, // Allow approximation for final fallback
+      });
+      if (alt1080?.url) {
+        const ok = await executeDirectOrFfmpegDownload(
+          { url: alt1080.url, headers: alt1080.headers ?? {} },
+          localPath,
+          DEFAULT_TIMEOUT_MS,
+          (pct) => onProgress(epNum, pct),
+        );
+        if (ok && fs.existsSync(localPath) && fs.statSync(localPath).size > MIN_FILE_SIZE) {
+          onLog(`720P unavailable → 1080P approx served (chain 720→480→1080) via ${alt1080.mirror}`);
+          return true;
+        }
+      }
+    } catch (e) {
+      onLog(`1080P approx fallback: probe failed (${String(e).slice(0, 100)})`);
+    }
+
     return false;
   }
 

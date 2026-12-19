@@ -44,11 +44,11 @@ function moduleDir() {
 function repoRoot() {
   const dir = moduleDir();
   if (dir.endsWith(import_path.default.join("dist"))) return import_path.default.resolve(dir, "..");
-  if (dir.endsWith(import_path.default.join("nv", "src"))) return import_path.default.resolve(dir, "..", "..");
+  if (dir.endsWith(import_path.default.join("nv", "src"))) return import_path.default.resolve(dir, "..");
   return process.cwd();
 }
 function nvHome() {
-  return process.env.NV_HOME || import_path.default.join(repoRoot(), "nv");
+  return process.env.NV_HOME || repoRoot();
 }
 function nvEnvFile() {
   return import_path.default.join(nvHome(), ".env");

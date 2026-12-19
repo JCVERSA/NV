@@ -24,7 +24,9 @@ import {
   createBatchJob,
   updateJobStatus,
   getAllBatchJobs,
+  getBatchJob,
 } from "./bot/batchDownloadManager.js";
+import { createEpisodePipeline, type PipelineParams } from "./EpisodePipeline.js";
 import { acquireDiskClaim, availableForNewClaims } from "./bot/diskClaims.js";
 import {
   cleanupExpiredZipFiles,
@@ -220,6 +222,13 @@ export async function nvRecentJobs() {
   }));
 }
 
+/** Check if a specific job is currently active (downloading/packaging) — O(1) single key lookup. */
+export async function nvIsJobActive(jobId: string | undefined): Promise<boolean> {
+  if (!jobId) return false;
+  const job = await getBatchJob(jobId);
+  return job !== null && (job.status === "downloading" || job.status === "packaging");
+}
+
 /** Rejette le batch si l'espace disque global ne peut pas l'accueillir (8.78). */
 export function nvDiskGuard(
   jobId: string,
@@ -235,9 +244,6 @@ export function nvDiskGuard(
     availableBytes === null ? 0 : Math.floor(availableBytes / (perEpisodeNeedMB * 1024 * 1024));
   return { ok: false, error: claim.error || "Garde disque : réclamation refusée.", maxFits };
 }
-
-// Re-export from EpisodePipeline for backward compatibility
-import { createEpisodePipeline, type PipelineParams } from "./EpisodePipeline.js";
 
 /**
  * UN épisode — portage exact du worker novabox (chemin identique, mêmes

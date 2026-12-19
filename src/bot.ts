@@ -56,6 +56,7 @@ import {
   nvPurgeAll,
   nvPurgeOwnedBy,
   nvRecentJobs,
+  nvIsJobActive,
   runNvBatch,
 } from "./delivery.js";
 import type { TgUserId } from "./types/index.js";
@@ -1680,9 +1681,7 @@ async function showPurgeConfirm(chatId: number, chat: NvChatSession, fromId: num
 
 /** Job de lot vivant ? (une purge épargne toujours les téléchargements en vol). */
 async function jobIsActive(jobId: string | undefined): Promise<boolean> {
-  if (!jobId) return false;
-  const jobs = await nvRecentJobs();
-  return jobs.some((j) => j.id === jobId && (j.status === "downloading" || j.status === "packaging"));
+  return nvIsJobActive(jobId);
 }
 
 /** Purge personnelle — fichiers attribués au demandeur UNIQUEMENT. */
