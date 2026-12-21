@@ -969,15 +969,20 @@ export async function downloadHlsAppLevel(
     const remuxT0 = Date.now();
     let remuxTierUsed = 1;
 
+    // 9.18audio-fix : le bsf `aac_adtstoasc` convertit l'AAC ADTS (conteneur
+    // MPEG-TS) en raw AAC (conteneur MP4). Il est CORRECT pour les flux TS
+    // (init map absente), mais DESTRUCTEUR pour les flux fMP4 (init map
+    // présente) : l'audio y est DÉJÀ en raw AAC, et le bsf échoue
+    // silencieusement → piste audio absente (épisode muet).
+    // Terrain 21/12 : voe 720p sert du fMP4 (Init map: true) → épisode muet
+    // tant que le bsf est appliqué ; 480p/1080p (TS) fonctionnaient.
+    // Fix : le bsf n'est appliqué QUE sur le chemin TS (sans init map).
+    const tier1Args: string[] = ["-y", ...ffmpegInputArgs, "-c", "copy"];
+    if (!hasInitSegment) tier1Args.push("-bsf:a", "aac_adtstoasc");
+    tier1Args.push("-movflags", "+faststart", outputPath);
+
     // Tier 1: Direct copy remux with faststart
-    let ffmpegSuccess = await runFfmpegConvert([
-      "-y",
-      ...ffmpegInputArgs,
-      "-c", "copy",
-      "-bsf:a", "aac_adtstoasc",
-      "-movflags", "+faststart",
-      outputPath
-    ]);
+    let ffmpegSuccess = await runFfmpegConvert(tier1Args);
 
     // 9.18dddd P3 : repli — la liste concat a échoué au palier 1 (TS exotique) ?
     // On reconstruit le flux consolidé historique et on retente le copy AVANT
